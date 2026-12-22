@@ -1,0 +1,7 @@
+#!/bin/bash -e
+# set the public host name of the RustDesk server
+
+. /etc/default/inithooks
+
+[ -e "$INITHOOKS_CONF" ] && . "$INITHOOKS_CONF"
+"$INITHOOKS_PATH/bin/rustdesk.py" --domain="$APP_DOMAIN"
