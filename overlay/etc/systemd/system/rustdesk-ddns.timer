@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the public IP address of the RustDesk server
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

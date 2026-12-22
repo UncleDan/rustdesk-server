@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the RustDesk server DNS record
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=rustdesk-ddns
+ExecStart=/usr/local/sbin/turnkey-rustdesk ddns-update
+TimeoutStartSec=120

@@ -1,3 +1,120 @@
 # TurnKey RustDesk
 
-Server RustDesk personale su base TurnKey Linux Core.
+Trasforma un **TurnKey Core 19** (Debian 13) in un server RustDesk personale per
+la teleassistenza, usando gli strumenti TurnKey: Confconsole, Webmin, TKLBAM.
+
+- `hbbs` e `hbbr` 1.1.16 dai pacchetti ufficiali, con SHA-256 fissato, eseguiti
+  da un utente senza privilegi
+- ID server e relay utilizzabili solo con la chiave pubblica del server
+- nginx: pagina di download e RustDesk via WebSocket sulla porta 443
+- DNS dinamico tramite `turnkey-lexicon`, con le credenziali già salvate da
+  Confconsole per il certificato
+- menu **Confconsole > Advanced > Rustdesk** e comando `turnkey-rustdesk`
+
+## Installazione
+
+Serve un TurnKey Core 19 con accesso a Internet. Fai prima uno snapshot.
+
+Copia questa cartella sul server e, da `root`:
+
+```bash
+bash install.sh assistenza.example.org
+```
+
+Lo script si può rilanciare: conserva impostazioni, pagina web e chiave. Alla
+fine mostra i dati per i client e un controllo generale, che puoi ripetere:
+
+```bash
+turnkey-rustdesk check
+```
+
+`[warn]` su certificato, DNS e DNS dinamico è normale finché non completi la
+configurazione qui sotto. Un `[FAIL]` sul DNS è normale finché il record non
+esiste.
+
+## Prova in LAN
+
+Nei client RustDesk standard, in *Impostazioni > Rete*, inserisci:
+
+- **ID server:** l'indirizzo IP locale del server
+- **Key:** quella mostrata da `turnkey-rustdesk info`
+
+Lascia vuoti gli altri campi. Per provare anche il relay, collegati all'ID
+aggiungendo `/r` alla fine (per esempio `123456789/r`).
+
+## Certificato e DNS (Cloudflare)
+
+1. In Cloudflare crea un API token limitato alla tua zona, con permessi
+   **Zone / Zone / Read** e **Zone / DNS / Edit**.
+2. Nella console del server: **Confconsole > Advanced > Let's Encrypt**, chiedi
+   il certificato con **DNS-01**, provider **cloudflare**, e attiva il rinnovo
+   automatico. Non servono porte aperte.
+3. Attiva il DNS dinamico. Crea il record A se manca, poi controlla l'IP
+   pubblico ogni 5 minuti:
+
+```bash
+turnkey-rustdesk ddns on
+```
+
+Il record deve restare **DNS only** (nuvola grigia): il proxy di Cloudflare non
+inoltra le porte di RustDesk. Se il nome ha un record AAAA, eliminalo, a meno
+che il server non sia raggiungibile anche in IPv6.
+
+Per scoprire l'IP pubblico il server interroga `one.one.one.one` e, come
+riserva, `api.ipify.org`.
+
+## Router
+
+Assegna al server un IP locale fisso e inoltra queste porte:
+
+| Porta | Protocollo | Uso |
+|---|---|---|
+| 21115-21117 | TCP | test NAT, ID, relay |
+| 21116 | UDP | ID |
+| 443 | TCP | download, WebSocket |
+
+Non inoltrare 22 (SSH), 12321 (Webmin), 21118 e 21119. Il port forwarding si
+prova solo da un'altra rete, per esempio con lo smartphone in 4G/5G.
+
+Se dalla LAN il nome pubblico non funziona, il router non supporta il NAT
+loopback: aggiungi al DNS locale il nome del server con il suo IP interno.
+
+## Banda del relay
+
+Limiti in Mbit/s: totale, per sessione, per sessione dopo un uso intenso e
+prolungato. Tieni il totale sotto la velocità di **upload** della linea:
+
+```bash
+turnkey-rustdesk bandwidth 20 10 4
+```
+
+## Chiave del server
+
+I client sono legati alla chiave pubblica. Se la chiave si perde, vanno tutti
+riconfigurati: salvane subito una copia **fuori dal server**.
+
+```bash
+turnkey-rustdesk backup-key /root/rustdesk-key.tgz
+```
+
+Per ripristinarla su una nuova installazione:
+
+```bash
+turnkey-rustdesk restore-key /root/rustdesk-key.tgz
+```
+
+Il file contiene la chiave privata: chi lo possiede può impersonare il server.
+
+## Client da scaricare
+
+I file copiati in `/var/www/rustdesk/download/` compaiono su
+`https://NOME/download/`, visibili a chiunque.
+
+## Struttura
+
+I file seguono la struttura delle appliance TurnKey (`plan/`, `conf.d/`,
+`overlay/`), così in futuro se ne potrà ricavare una ISO con TKLDev.
+
+## Licenza
+
+GPL-3.0. RustDesk Server è un progetto separato, con licenza AGPL-3.0.
