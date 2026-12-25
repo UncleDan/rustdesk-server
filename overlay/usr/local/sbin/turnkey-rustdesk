@@ -1,0 +1,258 @@
+#!/bin/bash
+# Manage the TurnKey RustDesk appliance.
+set -euo pipefail
+
+CONF=/etc/rustdesk-server/appliance.conf
+STATE=/var/lib/rustdesk-server
+DDNS_LAST=/var/lib/rustdesk-ddns/last
+LEXICON_DIR=/etc/dehydrated
+CERT=/etc/ssl/private/cert.pem
+
+usage() {
+    cat <<EOF
+Syntax: $(basename "$0") <command>
+
+  info                         show the settings to enter in the clients
+  check                        check services, certificate and DNS
+  get KEY                      print a setting from $CONF
+  set-domain HOST              set the public host name
+  bandwidth TOTAL SINGLE SLOW  limit the relay, in Mbit/s
+  ddns on|off                  keep the DNS record on the current public IP
+  ddns-update [--force]        update the DNS record now, if needed
+  backup-key FILE              save the server key pair to a new file
+  restore-key FILE             restore a key pair saved with backup-key
+EOF
+}
+
+die() { echo "error: $*" >&2; exit 1; }
+
+get() {
+    [[ $1 =~ ^[A-Z_]+$ ]] || die "invalid setting name"
+    sed -n "s/^$1=//p" "$CONF" | tail -1
+}
+
+put() {
+    grep -q "^$1=" "$CONF" || die "$1 is missing from $CONF"
+    sed -i "s/^$1=.*/$1=$2/" "$CONF"
+}
+
+is_ipv4() {
+    local octet
+    [[ $1 =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    for octet in "${BASH_REMATCH[@]:1}"; do
+        ((10#$octet <= 255)) || return 1
+    done
+}
+
+is_public_ipv4() {
+    is_ipv4 "$1" || return 1
+    case "$1" in
+        0.* | 10.* | 127.* | 169.254.* | 192.168.*) return 1 ;;
+        172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 1 ;;
+        100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 1 ;;
+        22[4-9].* | 2[34][0-9].* | 25[0-5].*) return 1 ;;
+    esac
+}
+
+public_ip() {
+    local ip
+    ip=$(curl -4fsS --max-time 15 https://one.one.one.one/cdn-cgi/trace 2>/dev/null \
+        | sed -n 's/^ip=//p') || true
+    is_public_ipv4 "$ip" \
+        || ip=$(curl -4fsS --max-time 15 https://api.ipify.org 2>/dev/null) || true
+    is_public_ipv4 "$ip" || return 1
+    echo "$ip"
+}
+
+set_domain() {
+    local domain=${1,,} label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    [[ ${#domain} -le 253 && $domain =~ ^($label\.)+$label$ ]] \
+        || die "'$1' is not a valid host name"
+    if is_ipv4 "$domain"; then die "enter a host name, not an IP address"; fi
+    put DOMAIN "$domain"
+    echo "Public host name: $domain"
+}
+
+bandwidth() {
+    local value
+    for value in "$@"; do
+        [[ $value =~ ^[1-9][0-9]{0,4}$ ]] \
+            || die "bandwidth must be a whole number of Mbit/s"
+    done
+    (($2 <= $1 && $3 <= $2)) || die "limits must satisfy TOTAL >= SINGLE >= SLOW"
+    put TOTAL_BANDWIDTH "$1"
+    put SINGLE_BANDWIDTH "$2"
+    put LIMIT_SPEED "$3"
+    systemctl restart rustdesk-hbbr.service
+    echo "Relay limits: total $1, session $2, slowed session $3 Mbit/s"
+}
+
+info() {
+    [[ -s $STATE/id_ed25519.pub ]] || die "the server key pair does not exist yet"
+    echo "ID server:  $(get DOMAIN)"
+    echo "Key:        $(<"$STATE/id_ed25519.pub")"
+}
+
+lexicon() {
+    turnkey-lexicon --config-dir="$LEXICON_DIR" "$(get DDNS_PROVIDER)" "$@"
+}
+
+ddns_ready() {
+    local provider
+    provider=$(get DDNS_PROVIDER)
+    [[ $(get DOMAIN) != www.example.com ]] || die "set the public host name first"
+    command -v turnkey-lexicon >/dev/null || die "turnkey-lexicon is not installed"
+    [[ -s $LEXICON_DIR/lexicon_$provider.yml ]] || die \
+        "no $provider credentials. Get the certificate first: Confconsole >" \
+        "Advanced > Let's Encrypt > Get certificate > DNS-01"
+}
+
+ddns_update() {
+    local ip domain ttl records count now last_ip='' last_domain='' last_time=0
+    ddns_ready
+    domain=$(get DOMAIN)
+    ttl=$(get DDNS_TTL)
+    ip=$(public_ip) || die "could not find a public IPv4 address"
+    now=$(date +%s)
+    mkdir -p "$(dirname "$DDNS_LAST")"
+    if [[ ${1:-} != --force && -s $DDNS_LAST ]]; then
+        read -r last_domain last_ip last_time <"$DDNS_LAST" || true
+        # Look at the record itself once a day, in case it was edited elsewhere
+        if [[ $last_domain == "$domain" && $last_ip == "$ip" ]] \
+            && ((now - last_time < 86400)); then
+            echo "$domain is already $ip"
+            return
+        fi
+    fi
+
+    records=$(lexicon --output JSON list "$domain" A --name="$domain.") \
+        || die "could not read the DNS record"
+    count=$(jq 'length' <<<"$records") || die "unexpected answer from lexicon"
+    case "$count" in
+        0) lexicon create "$domain" A --name="$domain." --content="$ip" \
+               --ttl="$ttl" >/dev/null || die "could not create the DNS record" ;;
+        1) if [[ $(jq -r '.[0].content' <<<"$records") != "$ip" ]]; then
+               lexicon update "$domain" A --name="$domain." --content="$ip" \
+                   --ttl="$ttl" >/dev/null || die "could not update the DNS record"
+           fi ;;
+        *) die "$domain has $count A records. Leave only one" ;;
+    esac
+    echo "$domain $ip $now" >"$DDNS_LAST"
+    echo "$domain is now $ip"
+}
+
+ddns() {
+    case "$1" in
+        on)
+            ddns_update --force
+            systemctl enable --now rustdesk-ddns.timer
+            ;;
+        off)
+            systemctl disable --now rustdesk-ddns.timer
+            echo "The DNS record is no longer updated."
+            ;;
+        *) usage >&2; exit 1 ;;
+    esac
+}
+
+backup_key() {
+    [[ -s $STATE/id_ed25519 ]] || die "the server key pair does not exist yet"
+    [[ ! -e $1 ]] || die "$1 already exists"
+    (umask 077 && tar -C "$STATE" -czf "$1" id_ed25519 id_ed25519.pub)
+    echo "Key pair saved to $1. Anyone who has this file can impersonate the server."
+}
+
+restore_key() (
+    [[ -r $1 ]] || die "cannot read $1"
+    tmp=$(mktemp -d)
+    trap 'rm -r "${tmp:?}"' EXIT
+    tar -C "$tmp" --no-same-owner -xzf "$1" id_ed25519 id_ed25519.pub \
+        || die "$1 is not a key backup"
+    for file in id_ed25519 id_ed25519.pub; do
+        [[ -f $tmp/$file && ! -L $tmp/$file ]] || die "$1 is not a key backup"
+    done
+    # A secret key is 64 bytes and ends with its 32-byte public key
+    [[ $(base64 -d <"$tmp/id_ed25519" 2>/dev/null | wc -c) -eq 64 \
+        && $(base64 -d <"$tmp/id_ed25519" | tail -c 32 | base64) == "$(<"$tmp/id_ed25519.pub")" ]] \
+        || die "$1 does not hold a valid key pair"
+    systemctl stop rustdesk-hbbr.service rustdesk-hbbs.service
+    if [[ -e $STATE/id_ed25519 ]]; then
+        old=$STATE/replaced-key-$(date +%Y%m%d%H%M%S)
+        mkdir -m 0700 "$old"
+        mv "$STATE/id_ed25519" "$STATE/id_ed25519.pub" "$old/"
+        echo "Previous key pair moved to $old"
+    fi
+    install -o rustdesk -g rustdesk -m 0600 \
+        "$tmp/id_ed25519" "$tmp/id_ed25519.pub" "$STATE/"
+    systemctl start rustdesk-hbbs.service rustdesk-hbbr.service
+    echo "Key pair restored."
+)
+
+check() {
+    local failed=0 domain ip dns unit port rules
+    ok() { echo "[ ok ] $*"; }
+    warn() { echo "[warn] $*"; }
+    bad() { echo "[FAIL] $*"; failed=1; }
+
+    domain=$(get DOMAIN)
+    for unit in rustdesk-hbbs rustdesk-hbbr nginx; do
+        if systemctl is-active --quiet "$unit"; then ok "$unit is running"
+        else bad "$unit is not running"; fi
+    done
+    for port in 80 443 21115 21116 21117; do
+        if [[ -n $(ss -Hltn "sport = :$port") ]]; then ok "TCP $port is listening"
+        else bad "nothing listens on TCP $port"; fi
+    done
+    if [[ -n $(ss -Hlun "sport = :21116") ]]; then ok "UDP 21116 is listening"
+    else bad "nothing listens on UDP 21116"; fi
+
+    rules=$(iptables -S INPUT 2>/dev/null) || rules=
+    if ! grep -q '^-P INPUT DROP' <<<"$rules"; then
+        warn "the firewall is off: enable it in Webmin > Networking > Linux Firewall"
+    elif grep -q -- '--dport 21116 ' <<<"$rules"; then ok "the firewall is on and lets RustDesk in"
+    else bad "the firewall blocks RustDesk: open TCP 21115-21117 and UDP 21116"; fi
+
+    if ! openssl x509 -in "$CERT" -noout -checkend 604800 >/dev/null 2>&1; then
+        bad "the certificate is missing or expires within 7 days"
+    elif [[ $(openssl x509 -in "$CERT" -noout -checkhost "$domain") != *"does match"* ]]; then
+        warn "the certificate is not for $domain"
+    elif ! openssl verify -untrusted "$CERT" "$CERT" >/dev/null 2>&1; then
+        warn "the certificate is not issued by a trusted authority"
+    else
+        ok "the certificate is valid for $domain"
+    fi
+
+    ip=$(public_ip) || ip=
+    dns=$(getent ahostsv4 "$domain" | awk 'NR == 1 { print $1 }') || dns=
+    if [[ -z $ip ]]; then warn "could not find the public IP address"
+    elif [[ $dns == "$ip" ]]; then ok "$domain points to $ip"
+    elif [[ -n $dns ]] && ! is_public_ipv4 "$dns"; then
+        ok "$domain points to $dns on this network (public IP: $ip)"
+    else bad "$domain points to ${dns:-nothing}, but the public IP is $ip"; fi
+
+    if ! systemctl is-enabled --quiet rustdesk-ddns.timer 2>/dev/null; then
+        warn "dynamic DNS is off"
+    elif systemctl is-failed --quiet rustdesk-ddns.service; then
+        bad "dynamic DNS failed: journalctl -u rustdesk-ddns"
+    else ok "dynamic DNS is on"; fi
+    echo "Router port forwarding can only be tested from another network."
+    return $failed
+}
+
+command=${1:-}
+[[ -n $command ]] || { usage >&2; exit 1; }
+shift
+if [[ $command == -h || $command == --help ]]; then usage; exit 0; fi
+[[ $EUID -eq 0 ]] || die "run this command as root"
+case "$command:$#" in
+    info:0) info ;;
+    check:0) check ;;
+    get:1) get "$1" ;;
+    set-domain:1) set_domain "$1" ;;
+    bandwidth:3) bandwidth "$@" ;;
+    ddns:1) ddns "$1" ;;
+    ddns-update:0 | ddns-update:1) ddns_update "$@" ;;
+    backup-key:1) backup_key "$1" ;;
+    restore-key:1) restore_key "$1" ;;
+    *) usage >&2; exit 1 ;;
+esac

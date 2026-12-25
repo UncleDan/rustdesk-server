@@ -1,0 +1,65 @@
+#!/bin/bash -eu
+# Install the official RustDesk Server packages, pinned by version and hash,
+# and enable the web site. Run by TKLDev, inside the image, and by install.sh,
+# on a running server: safe to run again.
+
+VERSION=1.1.16
+STATE=/var/lib/rustdesk-server
+
+ARCH=$(dpkg --print-architecture)
+case "$ARCH" in
+    amd64)
+        HBBS_SHA256=7d007f6cc9392b94d3b2d545b288299c1cabced9aeee20e1319cf703fc4a2904
+        HBBR_SHA256=e829f6ed12a5c3d2cede949bffff1821593f7da4df4f32fb483ea4c7440ed360
+        ;;
+    arm64)
+        HBBS_SHA256=ba1e38e48533a9381e4974d08b5ea9e032663205667171d7eea4c489daf6ac84
+        HBBR_SHA256=b416c1bff182b6ae41a170ded92fbe9970d6ebc72439787ff324a381bd2701ed
+        ;;
+    *)
+        echo "error: unsupported architecture: $ARCH" >&2
+        exit 1
+        ;;
+esac
+
+# The user must exist before the packages start the services
+if ! id rustdesk >/dev/null 2>&1; then
+    useradd --system --user-group --home-dir "$STATE" --no-create-home \
+        --shell /usr/sbin/nologin rustdesk
+fi
+install -d -o rustdesk -g rustdesk -m 0750 "$STATE"
+
+install_deb() {
+    local package=$1 sha256=$2 installed tmp
+    installed=$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null) || installed=
+    if [ "$installed" = "$VERSION" ]; then
+        echo "$package $VERSION is already installed"
+        return
+    fi
+    tmp=$(mktemp -d)
+    curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/package.deb" \
+        "https://github.com/rustdesk/rustdesk-server/releases/download/$VERSION/${package}_${VERSION}_$ARCH.deb"
+    echo "$sha256  $tmp/package.deb" | sha256sum --check --strict --quiet
+    dpkg -i "$tmp/package.deb"
+    rm -r "${tmp:?}"
+}
+
+install_deb rustdesk-server-hbbs "$HBBS_SHA256"
+install_deb rustdesk-server-hbbr "$HBBR_SHA256"
+
+systemctl enable rustdesk-hbbs.service
+systemctl enable rustdesk-hbbr.service
+
+rm -f /etc/nginx/sites-enabled/default
+ln -sf /etc/nginx/sites-available/rustdesk /etc/nginx/sites-enabled/rustdesk
+
+# In the image: no server key, each installation creates its own at first boot
+if [ ! -d /run/systemd/system ]; then
+    find "$STATE" -mindepth 1 -delete
+    rm -f /var/www/rustdesk/download/.gitkeep
+fi
+
+# Include the server identity in TKLBAM backups
+if [ -f /etc/tklbam/overrides ] && ! grep -qx "$STATE" /etc/tklbam/overrides; then
+    echo "$STATE" >> /etc/tklbam/overrides
+fi

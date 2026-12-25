@@ -1,0 +1,5 @@
+# TCP: 21115 NAT test, 21116 ID server, 21117 relay. UDP 21116: ID server.
+WEBMIN_FW_TCP_INCOMING = 22 80 443 12321 21115 21116 21117
+WEBMIN_FW_UDP_INCOMING = 21116
+
+include $(FAB_PATH)/common/mk/turnkey.mk
