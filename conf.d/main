@@ -1,6 +1,7 @@
 #!/bin/bash -eu
 # Install the official RustDesk Server packages, pinned by version and hash,
-# and enable the web site. Safe to run again.
+# and enable the web site. Run by TKLDev, inside the image, and by install.sh,
+# on a running server: safe to run again.
 
 VERSION=1.1.16
 STATE=/var/lib/rustdesk-server
@@ -46,8 +47,17 @@ install_deb() {
 install_deb rustdesk-server-hbbs "$HBBS_SHA256"
 install_deb rustdesk-server-hbbr "$HBBR_SHA256"
 
+systemctl enable rustdesk-hbbs.service
+systemctl enable rustdesk-hbbr.service
+
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/rustdesk /etc/nginx/sites-enabled/rustdesk
+
+# In the image: no server key, each installation creates its own at first boot
+if [ ! -d /run/systemd/system ]; then
+    find "$STATE" -mindepth 1 -delete
+    rm -f /var/www/rustdesk/download/.gitkeep
+fi
 
 # Include the server identity in TKLBAM backups
 if [ -f /etc/tklbam/overrides ] && ! grep -qx "$STATE" /etc/tklbam/overrides; then

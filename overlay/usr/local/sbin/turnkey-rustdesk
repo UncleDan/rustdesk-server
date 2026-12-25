@@ -210,7 +210,7 @@ check() {
     if ! grep -q '^-P INPUT DROP' <<<"$rules"; then
         warn "the firewall is off: enable it in Webmin > Networking > Linux Firewall"
     elif grep -q -- '--dport 21116 ' <<<"$rules"; then ok "the firewall is on and lets RustDesk in"
-    else bad "the firewall blocks RustDesk: run install.sh again"; fi
+    else bad "the firewall blocks RustDesk: open TCP 21115-21117 and UDP 21116"; fi
 
     if ! openssl x509 -in "$CERT" -noout -checkend 604800 >/dev/null 2>&1; then
         bad "the certificate is missing or expires within 7 days"

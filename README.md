@@ -1,7 +1,11 @@
 # TurnKey RustDesk
 
-Trasforma un **TurnKey Core 19** (Debian 13) in un server RustDesk personale per
-la teleassistenza, usando gli strumenti TurnKey: Confconsole, Webmin, TKLBAM.
+Server RustDesk personale per la teleassistenza, basato su **TurnKey Core 19**
+(Debian 13) e sugli strumenti TurnKey: Confconsole, Webmin, TKLBAM. Si installa
+da ISO o container, oppure con uno script su un TurnKey Core già pronto.
+
+È un'appliance di prova non ufficiale: TurnKey GNU/Linux e RustDesk sono
+progetti separati.
 
 - `hbbs` e `hbbr` 1.1.16 dai pacchetti ufficiali, con SHA-256 fissato, eseguiti
   da un utente senza privilegi
@@ -11,7 +15,20 @@ la teleassistenza, usando gli strumenti TurnKey: Confconsole, Webmin, TKLBAM.
   Confconsole per il certificato
 - menu **Confconsole > Advanced > Rustdesk** e comando `turnkey-rustdesk`
 
-## Installazione
+## Installazione da ISO o container
+
+Al primo avvio vengono chiesti la password di `root` e il nome pubblico del
+server. La chiave del server viene creata in quel momento: nell'immagine non ce
+n'è nessuna. Per l'avvio non presidiato il nome si imposta con `APP_DOMAIN` in
+`/etc/inithooks.conf`.
+
+Poi mostra i dati per i client:
+
+```bash
+turnkey-rustdesk info
+```
+
+## Installazione su un TurnKey Core esistente
 
 Serve un TurnKey Core 19 con accesso a Internet. Fai prima uno snapshot.
 
@@ -112,8 +129,14 @@ I file copiati in `/var/www/rustdesk/download/` compaiono su
 
 ## Struttura
 
-I file seguono la struttura delle appliance TurnKey (`plan/`, `conf.d/`,
-`overlay/`), così in futuro se ne potrà ricavare una ISO con TKLDev.
+I file seguono la struttura delle appliance TurnKey (`Makefile`, `plan/`,
+`conf.d/`, `overlay/`): la stessa base serve per la ISO, creata con TKLDev, e per
+`install.sh`. `tests/v19.sh` prova un server installato, protocollo RustDesk
+compreso:
+
+```bash
+TKL_TEST_RESULT=/tmp/risultato bash tests/v19.sh
+```
 
 ## Licenza
 

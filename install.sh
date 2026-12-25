@@ -21,7 +21,7 @@ for port in 80 443; do
 done
 
 step "Packages"
-mapfile -t packages < <(grep -v '^#' plan/main)
+mapfile -t packages < <(grep -vE '^(#|$)' plan/main)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends "${packages[@]}"
