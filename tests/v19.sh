@@ -34,7 +34,7 @@ done
 # (not over 127.0.0.1, where hbbs and hbbr expect administration commands)
 address=$(hostname -I | awk '{ print $1 }')
 python3 - "$address" "$(<$state/id_ed25519.pub)" <<'P'
-import socket, sys, uuid
+import socket, sys, time, uuid
 
 HOST, KEY = sys.argv[1:]
 
@@ -114,6 +114,7 @@ def relay(key):
         s = connect(21117)
         s.sendall(frame(field(18, field(1, "tkltest01") + field(2, session) + field(6, key))))
         ends.append(s)
+        time.sleep(0.3)  # let hbbr pair them before any data
     try:
         ends[0].settimeout(2)
         ends[1].sendall(frame(b"hello"))
