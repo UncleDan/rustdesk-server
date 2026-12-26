@@ -23,6 +23,13 @@ for process in hbbs hbbr; do
     [ "$(ps -o user= -C $process)" = rustdesk ] || fail "$process does not run as rustdesk"
 done
 
+# direct connections first, and a limited relay
+environment() { tr '\0' '\n' <"/proc/$(pgrep -o -x "$1")/environ"; }
+environment hbbs | grep -qx 'ALWAYS_USE_RELAY=N' || fail "every session goes through the relay"
+for key in TOTAL_BANDWIDTH SINGLE_BANDWIDTH LIMIT_SPEED; do
+    environment hbbr | grep -qx "$key=$(turnkey-rustdesk get $key)" || fail "hbbr does not use $key"
+done
+
 # RustDesk protocol: ID server, relay, and refusal of clients without the key
 # (not over 127.0.0.1, where hbbs and hbbr expect administration commands)
 address=$(hostname -I | awk '{ print $1 }')
