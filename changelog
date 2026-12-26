@@ -1,13 +1,15 @@
-turnkey-rustdesk-beta-19.1.1 (1) turnkey; urgency=low
+turnkey-rustdesk-19.1.1 (1) turnkey; urgency=low
 
-  * First build of TurnKey RustDesk, on TurnKey Core 19.1.1 (Debian 13).
-    'beta': personal test build, not an official release.
+  * First release, on TurnKey Core 19.1.1 (Debian 13).
 
   * RustDesk Server (hbbs and hbbr) 1.1.16 from the official packages, pinned by
     SHA-256, running as an unprivileged user.
 
   * ID server and relay only accept clients that have the server's public key.
     The key pair is created at first boot.
+
+  * Clients connect directly to each other when they can. The relay is limited to
+    4 Mbit/s: see 'turnkey-rustdesk bandwidth'.
 
   * Nginx: download page and RustDesk over WebSocket on port 443.
 
@@ -16,4 +18,7 @@ turnkey-rustdesk-beta-19.1.1 (1) turnkey; urgency=low
 
   * Firewall rules for the RustDesk ports, included in the Webmin firewall.
 
- -- Daniele Lolli (UncleDan) <github@uncledan.it>  Fri, 25 Dec 2026 11:00:00 +0000
+  * Note: Please refer to turnkey-core's changelog for changes common to all
+    appliances. Here we only describe changes specific to this appliance.
+
+ -- Daniele Lolli (UncleDan) <github@uncledan.it>  Sat, 26 Dec 2026 15:00:00 +0100

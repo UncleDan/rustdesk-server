@@ -1,5 +1,7 @@
 # TurnKey RustDesk
 
+[English](README.rst)
+
 Server RustDesk personale per la teleassistenza, basato su **TurnKey Core 19**
 (Debian 13) e sugli strumenti TurnKey: Confconsole, Webmin, TKLBAM. Si installa
 da ISO o container, oppure con uno script su un TurnKey Core già pronto.
@@ -98,11 +100,23 @@ loopback: aggiungi al DNS locale il nome del server con il suo IP interno.
 
 ## Banda del relay
 
+I client si collegano **direttamente** tra loro: il server li mette in contatto e
+di norma lo schermo non passa da lui. Il relay serve solo quando il collegamento
+diretto non riesce, per esempio con alcune reti mobili o firewall aziendali.
+
+La "connessione solo tramite relay" di RustDesk fa il contrario: manda tutto
+attraverso il server e consuma la sua linea. Qui è disattivata
+(`ALWAYS_USE_RELAY=N`); lasciala disattivata anche nei client.
+
+Il relay parte con limiti bassi, 4 Mbit/s in totale, 3 per sessione e 1 dopo un uso
+prolungato, perché ogni sessione tra due client esterni occupa la linea sia in
+ricezione sia in **invio**.
+
 Limiti in Mbit/s: totale, per sessione, per sessione dopo un uso intenso e
 prolungato. Tieni il totale sotto la velocità di **upload** della linea:
 
 ```bash
-turnkey-rustdesk bandwidth 20 10 4
+turnkey-rustdesk bandwidth 20 10 4    # con una linea veloce
 ```
 
 ## Chiave del server
